@@ -1,43 +1,58 @@
 
-import sys
 import json
 import numpy as np
 import pandas as pd
 import cv2
 import joblib
 import streamlit as st
-
-sys.path.insert(0, "/content")
-
-from common import hand_features, IMG
+from pathlib import Path
 from PIL import Image
 
+from common import hand_features, IMG
+
+
+# ------------------------------------------------------------
+# CONFIGURATION
+# ------------------------------------------------------------
 
 st.set_page_config(
     page_title="Fruit Prediction",
     layout="wide"
 )
 
-R = "results"
+BASE_DIR = Path(__file__).resolve().parent
 
-meta = json.load(
-    open(f"{R}/metrics.json")
-)
+RESULTS_DIR = BASE_DIR / "results"
+MODELS_DIR = BASE_DIR / "models"
+
+METRICS_PATH = RESULTS_DIR / "metrics.json"
+RF_MODEL_PATH = MODELS_DIR / "rf.joblib"
+CNN_MODEL_PATH = MODELS_DIR / "cnn.keras"
+
+
+# ------------------------------------------------------------
+# LOAD PROJECT INFORMATION
+# ------------------------------------------------------------
+
+with open(METRICS_PATH, "r") as file:
+    meta = json.load(file)
 
 classes = meta["classes"]
 
+
+# ------------------------------------------------------------
+# LOAD TRAINED MODELS
+# ------------------------------------------------------------
 
 @st.cache_resource
 def load_models():
 
     import tensorflow as tf
 
-    rf = joblib.load(
-        "models/rf.joblib"
-    )
+    rf = joblib.load(RF_MODEL_PATH)
 
     cnn = tf.keras.models.load_model(
-        "models/cnn.keras"
+        CNN_MODEL_PATH
     )
 
     return rf, cnn
@@ -58,7 +73,7 @@ st.divider()
 
 
 # ------------------------------------------------------------
-# TWO WEBSITE SECTIONS
+# WEBSITE SECTIONS
 # ------------------------------------------------------------
 
 prediction_tab, about_tab = st.tabs([
@@ -87,105 +102,107 @@ with prediction_tab:
 
     if uploaded_file is not None:
 
-        image = Image.open(
-            uploaded_file
-        ).convert("RGB")
+        try:
+            image = Image.open(
+                uploaded_file
+            ).convert("RGB")
 
-        original = np.array(image)
+            original = np.array(image)
 
-        processed = cv2.resize(
-            original,
-            (IMG, IMG)
-        )
+            processed = cv2.resize(
+                original,
+                (IMG, IMG)
+            )
 
-        st.image(
-            original,
-            caption="Uploaded Fruit Image",
-            width=300
-        )
+            st.image(
+                original,
+                caption="Uploaded Fruit Image",
+                width=300
+            )
 
-        if st.button(
-            "Predict Fruit",
-            type="primary",
-            use_container_width=True
-        ):
+            if st.button(
+                "Predict Fruit",
+                type="primary",
+                use_container_width=True
+            ):
 
-            rf, cnn = load_models()
+                with st.spinner("Analyzing image..."):
 
-            with st.spinner("Analyzing image..."):
+                    rf, cnn = load_models()
 
-                rf_prob = rf.predict_proba(
-                    [hand_features(processed)]
-                )[0]
+                    rf_prob = rf.predict_proba(
+                        [hand_features(processed)]
+                    )[0]
 
-                cnn_prob = cnn.predict(
-                    processed[None],
-                    verbose=0
-                )[0]
+                    cnn_prob = cnn.predict(
+                        processed[None],
+                        verbose=0
+                    )[0]
 
-                rf_index = np.argmax(rf_prob)
+                    rf_index = int(np.argmax(rf_prob))
+                    cnn_index = int(np.argmax(cnn_prob))
 
-                cnn_index = np.argmax(cnn_prob)
+                st.divider()
 
-            st.divider()
+                st.subheader("Prediction Results")
 
-            st.subheader("Prediction Results")
+                col1, col2 = st.columns(2)
 
-            col1, col2 = st.columns(2)
+                with col1:
 
-            with col1:
+                    st.subheader("Random Forest")
 
-                st.subheader("Random Forest")
+                    st.success(classes[rf_index])
 
-                st.success(
-                    classes[rf_index]
-                )
-
-                st.write(
-                    f"Confidence: {rf_prob[rf_index]:.2%}"
-                )
-
-                st.write("Class Probabilities")
-
-                st.bar_chart(
-                    pd.Series(
-                        rf_prob,
-                        index=classes
+                    st.write(
+                        f"Confidence: {rf_prob[rf_index]:.2%}"
                     )
-                )
 
-            with col2:
+                    st.write("Class Probabilities")
 
-                st.subheader("MobileNetV2")
-
-                st.success(
-                    classes[cnn_index]
-                )
-
-                st.write(
-                    f"Confidence: {cnn_prob[cnn_index]:.2%}"
-                )
-
-                st.write("Class Probabilities")
-
-                st.bar_chart(
-                    pd.Series(
-                        cnn_prob,
-                        index=classes
+                    st.bar_chart(
+                        pd.Series(
+                            rf_prob,
+                            index=classes
+                        )
                     )
-                )
 
-            if rf_index == cnn_index:
+                with col2:
 
-                st.info(
-                    "Both models predicted the same fruit."
-                )
+                    st.subheader("MobileNetV2")
 
-            else:
+                    st.success(classes[cnn_index])
 
-                st.warning(
-                    "The two models produced different predictions."
-                )
+                    st.write(
+                        f"Confidence: {cnn_prob[cnn_index]:.2%}"
+                    )
+
+                    st.write("Class Probabilities")
+
+                    st.bar_chart(
+                        pd.Series(
+                            cnn_prob,
+                            index=classes
+                        )
+                    )
+
+                if rf_index == cnn_index:
+
+                    st.info(
+                        "Both models predicted the same fruit."
+                    )
+
+                else:
+
+                    st.warning(
+                        "The two models produced different predictions."
+                    )
+
+        except Exception as e:
+
+            st.error(
+                f"An error occurred: {str(e)}"
+            )
 
     else:
 
@@ -230,19 +247,16 @@ with about_tab:
 
     st.write("Dataset Name: Fruit Images Dataset")
 
-    st.write(
+    st.markdown(
         "Dataset Source: "
         "[Fruit Images Dataset on GitHub]"
         "(https://github.com/Horea94/Fruit-Images-Dataset)"
     )
 
-    st.write(
-        "The project uses five main fruit categories:"
-    )
+    st.write("The project uses five main fruit categories:")
 
     for fruit in classes:
-
-        st.write("- " + fruit)
+        st.write(f"- {fruit}")
 
     st.divider()
 
